@@ -1,0 +1,4 @@
+pyautogui
+openai
+python-dotenv
+pygetwindow
