@@ -1,15 +1,17 @@
 import argparse
-import importlib.util
+import json
 import os
+import re
 import time
 from copy import deepcopy
-from pathlib import Path
 
 import mss
 import ollama
 import pydirectinput
 import pygetwindow as gw
 from PIL import Image
+
+from prompts import PROMPT
 
 
 MODEL_NAME = "qwen3-vl:8b-instruct"
@@ -18,34 +20,19 @@ CAPTURE_DIR = "captures"
 PAUSE_KEY = "p"
 ACTION_HOLD_SECONDS = 0.5
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-COMPARE_FILE = (
-    SCRIPT_DIR / "compare=naive2few_shot" / "MultimodalV2Compare=naive2few_shot.py"
-)
 
-
-def load_compare_module(compare_file: Path):
-    if not compare_file.is_file():
-        raise FileNotFoundError(f"Compare file not found: {compare_file}")
-    spec = importlib.util.spec_from_file_location("compare_multimodal_v2", compare_file)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot load module spec from: {compare_file}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def build_fewshot_messages(compare_module):
-    prompt = compare_module.PROMPT
-    base = deepcopy(compare_module.MULTIMODAL_BALANCED)
-    if not base:
-        raise ValueError("MULTIMODAL_BALANCED is empty")
-    first = base[0]
-    if first.get("role") != "system":
-        base.insert(0, {"role": "system", "content": prompt})
-    else:
-        first["content"] = prompt
-    return base
+def parse_json_from_model_text(text: str):
+    text = (text or "").strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not match:
+            return None
+        try:
+            return json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
 
 
 def get_window_rect(title_keyword: str):
@@ -134,15 +121,12 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--window-title", default=WINDOW_TITLE)
     parser.add_argument("--model", default=MODEL_NAME)
-    parser.add_argument("--compare-file", default=str(COMPARE_FILE))
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
-    compare_module = load_compare_module(Path(args.compare_file))
-    parse_json_from_model_text = compare_module.parse_json_from_model_text
-    fewshot_messages = build_fewshot_messages(compare_module)
+    base_messages = [{"role": "system", "content": PROMPT}]
 
     os.makedirs(CAPTURE_DIR, exist_ok=True)
     frame = 0
@@ -163,7 +147,7 @@ def main():
 
     print("starts after 5 seconds")
     time.sleep(5)
-    print("mode: single-frame inference with MULTIMODAL_BALANCED few-shot")
+    print("mode: single-frame inference with PROMPT system message")
 
     while True:
         frame += 1
@@ -182,7 +166,7 @@ def main():
         _ = capture_window(args.window_title, image_path)
         print(f"{tag} captured 1 frame: {image_path}")
 
-        raw_output = ask_model(args.model, fewshot_messages, image_path)
+        raw_output = ask_model(args.model, base_messages, image_path)
         print(f"{tag} model output: {raw_output}")
 
         parsed = parse_json_from_model_text(raw_output)
